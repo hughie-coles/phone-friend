@@ -51,7 +51,8 @@ export class TwilioAdapter implements TelephonyAdapter {
 
       const event = normalizeTwilioStatus(status, errorMessage);
       // answered fires from WebSocket start frame, not status callback
-      if (event && event.type !== 'answered') {
+      // completed fires from WebSocket stop frame, not status callback
+      if (event && event.type !== 'answered' && event.type !== 'completed') {
         call.onEvent(event);
       }
 
@@ -94,6 +95,7 @@ export class TwilioAdapter implements TelephonyAdapter {
 
           if (event === 'stop') {
             call.onEvent({ type: 'completed' });
+            this.activeCalls.delete(callId);
           }
         });
 
