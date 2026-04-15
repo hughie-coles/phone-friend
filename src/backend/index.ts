@@ -28,7 +28,7 @@ async function start() {
   }
 
   // Dynamic imports for mocks (located outside src/ root — paths computed to avoid rootDir TS error)
-  const mocksBase = new URL('../../../mocks', import.meta.url).pathname;
+  const mocksBase = new URL('../../mocks', import.meta.url).pathname;
   const { MockTelephonyAdapter } = await import(`${mocksBase}/telephony/mock-telephony-adapter.js`) as
     { MockTelephonyAdapter: new () => TelephonyAdapter };
   const { MockSpeechAdapter } = await import(`${mocksBase}/speech/mock-speech-adapter.js`) as
