@@ -23,7 +23,10 @@ export async function controlRoute(fastify: FastifyInstance, opts: ControlRouteO
       return reply.status(409).send({ error: { code: 'conflict', message: 'Call is already terminal' } });
     }
 
-    const body = request.body as { action: string; value?: unknown };
+    const body = request.body as { action?: string; value?: unknown } | null;
+    if (!body || typeof body.action !== 'string') {
+      return reply.status(400).send({ error: { code: 'invalid_request', message: 'Missing required field: action' } });
+    }
 
     if (body.action === 'hangup') {
       if (session.providerCallId) {

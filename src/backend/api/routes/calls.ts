@@ -67,6 +67,11 @@ export async function callsRoute(fastify: FastifyInstance, opts: CallsRouteOptio
 
     setImmediate(async () => {
       let mediaRuntime: MediaRuntime | undefined;
+      // providerCallIdRef is set below after createCall resolves.
+      // The sendAudio closure captures this ref — callers (TTS synthesis) only
+      // reach sendAudio after a full generation cycle, which is always after
+      // createCall has returned and set this value. TelephonyAdapter implementations
+      // must not call onEvent synchronously within createCall.
       let providerCallIdRef = '';
 
       try {

@@ -32,6 +32,7 @@ export async function eventsRoute(fastify: FastifyInstance, opts: EventsRouteOpt
     const unsub = publisher.subscribe((event: CallEvent) => {
       reply.raw.write(`data: ${JSON.stringify(event)}\n\n`);
       if (event.type === 'call.ended') {
+        unsub();
         reply.raw.end();
       }
     });
