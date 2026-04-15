@@ -1,0 +1,76 @@
+import WebSocket from 'ws';
+import type { TranscriptSegmentData, TranscriptionSession } from '../speech-adapter.js';
+
+const ELEVENLABS_STT_URL =
+  'wss://api.elevenlabs.io/v1/speech-to-text/realtime?audio_format=ulaw_8000&commit_strategy=vad&model_id=scribe_v1';
+
+export interface ElevenLabsSTTConfig {
+  apiKey: string;
+}
+
+export class ElevenLabsSTT {
+  constructor(
+    private config: ElevenLabsSTTConfig,
+    private WsClass: typeof WebSocket = WebSocket,
+  ) {}
+
+  startTranscription(
+    _callId: string,
+    onSegment: (segment: TranscriptSegmentData) => void,
+  ): TranscriptionSession {
+    const ws = new (this.WsClass as unknown as new (url: string, opts: object) => WebSocket)(
+      ELEVENLABS_STT_URL,
+      { headers: { 'xi-api-key': this.config.apiKey } },
+    );
+
+    const queue: Buffer[] = [];
+    let isOpen = false;
+
+    ws.on('open', () => {
+      isOpen = true;
+      for (const chunk of queue) {
+        ws.send(JSON.stringify({
+          message_type: 'input_audio_chunk',
+          audio_base_64: chunk.toString('base64'),
+        }));
+      }
+      queue.length = 0;
+    });
+
+    ws.on('message', (raw: unknown) => {
+      let msg: Record<string, unknown>;
+      try {
+        msg = JSON.parse(String(raw));
+      } catch {
+        return;
+      }
+
+      const type = msg['type'] as string;
+      const text = msg['text'] as string;
+
+      if (type === 'partial_transcript') {
+        onSegment({ text, final: false, timestamp: new Date().toISOString() });
+      } else if (type === 'committed_transcript') {
+        onSegment({ text, final: true, timestamp: new Date().toISOString() });
+      }
+    });
+
+    ws.on('error', () => { /* log silently */ });
+
+    return {
+      sendAudio(chunk: Buffer): void {
+        if (isOpen) {
+          ws.send(JSON.stringify({
+            message_type: 'input_audio_chunk',
+            audio_base_64: chunk.toString('base64'),
+          }));
+        } else {
+          queue.push(chunk);
+        }
+      },
+      close(): void {
+        ws.close();
+      },
+    };
+  }
+}
