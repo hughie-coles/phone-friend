@@ -4,13 +4,19 @@ type EventListener = (event: CallEvent) => void;
 
 export class EventPublisher {
   private listeners = new Set<EventListener>();
+  private history: CallEvent[] = [];
 
   subscribe(listener: EventListener): () => void {
+    // Replay buffered events so late subscribers see the full history.
+    for (const event of this.history) {
+      try { listener(event); } catch { /* ignore */ }
+    }
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }
 
   publish(event: CallEvent): void {
+    this.history.push(event);
     for (const listener of this.listeners) {
       try { listener(event); } catch { /* listener errors must not crash publisher */ }
     }
@@ -18,6 +24,7 @@ export class EventPublisher {
 
   close(): void {
     this.listeners.clear();
+    this.history = [];
   }
 }
 
