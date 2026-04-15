@@ -55,18 +55,19 @@ export class ElevenLabsSTT {
       }
     });
 
-    ws.on('error', () => { /* log silently */ });
+    ws.on('error', (err) => { process.stderr.write(`ElevenLabs STT error: ${err.message}\n`); });
 
     return {
       sendAudio(chunk: Buffer): void {
-        if (isOpen) {
+        if (!isOpen) {
+          queue.push(chunk);
+        } else if (ws.readyState === 1) {
           ws.send(JSON.stringify({
             message_type: 'input_audio_chunk',
             audio_base_64: chunk.toString('base64'),
           }));
-        } else {
-          queue.push(chunk);
         }
+        // silently drop if closing/closed
       },
       close(): void {
         ws.close();

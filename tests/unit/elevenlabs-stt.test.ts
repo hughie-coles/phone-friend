@@ -34,6 +34,7 @@ describe('ElevenLabsSTT', () => {
     const url = WsConstructor.mock.calls[0][0] as string;
     expect(url).toContain('audio_format=ulaw_8000');
     expect(url).toContain('commit_strategy=vad');
+    expect(url).toContain('model_id=scribe_v1');
   });
 
   it('sends audio as base64 input_audio_chunk', () => {
