@@ -1,5 +1,5 @@
 // src/backend/telephony/twilio/twilio-normalizer.ts
-import type { TelephonyCallEvent } from '../../telephony-adapter.js';
+import type { TelephonyCallEvent } from '../telephony-adapter.js';
 
 export function normalizeTwilioStatus(
   status: string,
