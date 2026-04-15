@@ -21,6 +21,12 @@ describe('canTransition', () => {
   it('allows DISCLOSURE_PLAYING -> ACTIVE', () => expect(canTransition('DISCLOSURE_PLAYING', 'ACTIVE')).toBe(true));
   it('allows ACTIVE -> COMPLETED', () => expect(canTransition('ACTIVE', 'COMPLETED')).toBe(true));
   it('allows ACTIVE -> FAILED', () => expect(canTransition('ACTIVE', 'FAILED')).toBe(true));
+  it('allows early operator hangup: DIALING/RINGING/ANSWERED/DISCLOSURE_PLAYING -> COMPLETED', () => {
+    expect(canTransition('DIALING', 'COMPLETED')).toBe(true);
+    expect(canTransition('RINGING', 'COMPLETED')).toBe(true);
+    expect(canTransition('ANSWERED', 'COMPLETED')).toBe(true);
+    expect(canTransition('DISCLOSURE_PLAYING', 'COMPLETED')).toBe(true);
+  });
   it('allows any non-terminal -> FAILED', () => {
     expect(canTransition('VALIDATING', 'FAILED')).toBe(true);
     expect(canTransition('DIALING', 'FAILED')).toBe(true);
