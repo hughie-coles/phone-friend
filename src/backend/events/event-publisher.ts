@@ -1,0 +1,41 @@
+import type { CallEvent } from '../../shared/schema/events.js';
+
+type EventListener = (event: CallEvent) => void;
+
+export class EventPublisher {
+  private listeners = new Set<EventListener>();
+
+  subscribe(listener: EventListener): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  publish(event: CallEvent): void {
+    for (const listener of this.listeners) {
+      try { listener(event); } catch { /* listener errors must not crash publisher */ }
+    }
+  }
+
+  close(): void {
+    this.listeners.clear();
+  }
+}
+
+export class PublisherRegistry {
+  private publishers = new Map<string, EventPublisher>();
+
+  create(callId: string): EventPublisher {
+    const pub = new EventPublisher();
+    this.publishers.set(callId, pub);
+    return pub;
+  }
+
+  get(callId: string): EventPublisher | undefined {
+    return this.publishers.get(callId);
+  }
+
+  delete(callId: string): void {
+    this.publishers.get(callId)?.close();
+    this.publishers.delete(callId);
+  }
+}
