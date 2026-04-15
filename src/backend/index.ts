@@ -12,6 +12,12 @@ import type { SpeechAdapter } from './speech/speech-adapter.js';
 
 const USE_MOCKS = process.env.USE_MOCKS !== 'false';
 
+function requireEnv(name: string): string {
+  const val = process.env[name];
+  if (!val) throw new Error(`Missing required environment variable: ${name}`);
+  return val;
+}
+
 async function start() {
   const fastify = Fastify({ logger: { level: process.env.PHONE_FRIEND_LOG_LEVEL ?? 'info' } });
 
@@ -23,21 +29,40 @@ async function start() {
     recordingAllowed: process.env.PHONE_FRIEND_RECORDING_ALLOWED !== 'false',
   });
 
-  if (!USE_MOCKS) {
-    throw new Error('Real providers not configured for Phase A');
+  let telephony: TelephonyAdapter;
+  let speech: SpeechAdapter;
+
+  if (USE_MOCKS) {
+    // Dynamic imports for mocks (located outside src/ root — paths computed to avoid rootDir TS error)
+    const mocksBase = new URL('../../mocks', import.meta.url).pathname;
+    const { MockTelephonyAdapter } = await import(`${mocksBase}/telephony/mock-telephony-adapter.js`) as
+      { MockTelephonyAdapter: new () => TelephonyAdapter };
+    const { MockSpeechAdapter } = await import(`${mocksBase}/speech/mock-speech-adapter.js`) as
+      { MockSpeechAdapter: new () => SpeechAdapter };
+
+    telephony = new MockTelephonyAdapter();
+    speech = new MockSpeechAdapter();
+  } else {
+    // Real providers
+    const accountSid = requireEnv('TWILIO_ACCOUNT_SID');
+    const authToken = requireEnv('TWILIO_AUTH_TOKEN');
+    const publicBaseUrl = requireEnv('PHONE_FRIEND_PUBLIC_BASE_URL');
+    const elevenLabsApiKey = requireEnv('ELEVENLABS_API_KEY');
+
+    const { TwilioAdapter } = await import('./telephony/twilio/twilio-adapter.js');
+    const { ElevenLabsSpeechAdapter } = await import('./speech/elevenlabs/elevenlabs-speech-adapter.js');
+
+    // @fastify/websocket required for Twilio media stream WebSocket route
+    const fastifyWebsocket = (await import('@fastify/websocket')).default;
+    await fastify.register(fastifyWebsocket);
+
+    const twilio = new TwilioAdapter({ accountSid, authToken, publicBaseUrl });
+    twilio.registerRoutes(fastify);
+    telephony = twilio;
+    speech = new ElevenLabsSpeechAdapter({ apiKey: elevenLabsApiKey });
   }
 
-  // Dynamic imports for mocks (located outside src/ root — paths computed to avoid rootDir TS error)
-  const mocksBase = new URL('../../mocks', import.meta.url).pathname;
-  const { MockTelephonyAdapter } = await import(`${mocksBase}/telephony/mock-telephony-adapter.js`) as
-    { MockTelephonyAdapter: new () => TelephonyAdapter };
-  const { MockSpeechAdapter } = await import(`${mocksBase}/speech/mock-speech-adapter.js`) as
-    { MockSpeechAdapter: new () => SpeechAdapter };
-
-  const telephony = new MockTelephonyAdapter();
-  const speech = new MockSpeechAdapter();
   const runtime = new AnthropicRuntime();
-
   const backendBaseUrl = process.env.PHONE_FRIEND_BACKEND_BASE_URL ?? 'http://localhost:3000';
 
   await fastify.register(callsRoute, { sessions, publishers, policy, telephony, speech, runtime, backendBaseUrl });
