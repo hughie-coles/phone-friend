@@ -255,6 +255,7 @@ export class MediaRuntime {
   dispose(): void {
     // Abort any in-flight synthesis so onSpeak's for-await loop exits cleanly.
     this.abortedTurnId = this.activeTurnId;
+    this.pendingEndCall = undefined;
     this.transcriptionSession?.close();
     this.turnManager.dispose();
   }
