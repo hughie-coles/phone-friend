@@ -53,9 +53,6 @@ export async function runCall(destination: string, opts: CallCommandOptions): Pr
 
   const baseUrl = process.env.PHONE_FRIEND_BASE_URL;
   if (!baseUrl) exitError(1, 'Missing PHONE_FRIEND_BASE_URL');
-  const apiKey = process.env.PHONE_FRIEND_API_KEY;
-  if (!apiKey) exitError(1, 'Missing PHONE_FRIEND_API_KEY');
-
   const voice = opts.voice ?? process.env.PHONE_FRIEND_DEFAULT_VOICE ?? DEFAULTS.voice;
   const disclosure = (opts.disclosure ?? process.env.PHONE_FRIEND_DISCLOSURE_DEFAULT ?? 'off') === 'on';
   const transcript = (opts.transcript ?? 'on') === 'on';
@@ -81,7 +78,7 @@ export async function runCall(destination: string, opts: CallCommandOptions): Pr
   try {
     const response = await fetch(`${baseUrl}/v1/calls`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Api-Key': apiKey },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         destination, from, voice, objective: objective.trim(), prompt,
         disclosure, transcript, recording,
@@ -120,9 +117,7 @@ export async function runCall(destination: string, opts: CallCommandOptions): Pr
   renderer.printControls();
 
   // --- Subscribe to SSE event stream ---
-  const es = new EventSource(new URL(eventsUrl, baseUrl).href, {
-    headers: { 'X-Api-Key': apiKey },
-  });
+  const es = new EventSource(new URL(eventsUrl, baseUrl).href);
 
   let exitCode = 0;
   let didCleanup = false;
@@ -136,7 +131,7 @@ export async function runCall(destination: string, opts: CallCommandOptions): Pr
     if (hangup) {
       await fetch(new URL(controlUrl, baseUrl).href, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Api-Key': apiKey },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'hangup' }),
       }).catch(() => {});
     }
