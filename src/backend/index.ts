@@ -48,9 +48,9 @@ async function start() {
     const authToken = requireEnv('TWILIO_AUTH_TOKEN');
     const publicBaseUrl = requireEnv('PHONE_FRIEND_PUBLIC_BASE_URL');
     const elevenLabsApiKey = requireEnv('ELEVENLABS_API_KEY');
+    const sttProvider = process.env.STT_PROVIDER ?? 'elevenlabs';
 
     const { TwilioAdapter } = await import('./telephony/twilio/twilio-adapter.js');
-    const { ElevenLabsSpeechAdapter } = await import('./speech/elevenlabs/elevenlabs-speech-adapter.js');
 
     // @fastify/websocket required for Twilio media stream WebSocket route
     const fastifyWebsocket = (await import('@fastify/websocket')).default;
@@ -59,7 +59,23 @@ async function start() {
     const twilio = new TwilioAdapter({ accountSid, authToken, publicBaseUrl });
     twilio.registerRoutes(fastify);
     telephony = twilio;
-    speech = new ElevenLabsSpeechAdapter({ apiKey: elevenLabsApiKey });
+
+    if (sttProvider === 'speechmatics') {
+      const speechmaticsApiKey = requireEnv('SPEECHMATICS_API_KEY');
+      const { ElevenLabsTTS } = await import('./speech/elevenlabs/elevenlabs-tts.js');
+      const { SpeechmaticsSTT } = await import('./speech/speechmatics/speechmatics-stt.js');
+      const { CompositeSpeechAdapter } = await import('./speech/speech-adapter.js');
+      speech = new CompositeSpeechAdapter(
+        new ElevenLabsTTS({ apiKey: elevenLabsApiKey }),
+        new SpeechmaticsSTT({
+          apiKey: speechmaticsApiKey,
+          endpoint: process.env.SPEECHMATICS_ENDPOINT,
+        }),
+      );
+    } else {
+      const { ElevenLabsSpeechAdapter } = await import('./speech/elevenlabs/elevenlabs-speech-adapter.js');
+      speech = new ElevenLabsSpeechAdapter({ apiKey: elevenLabsApiKey });
+    }
   }
 
   const runtime = createRuntime();
