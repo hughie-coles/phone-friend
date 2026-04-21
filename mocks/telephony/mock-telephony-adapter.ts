@@ -1,4 +1,4 @@
-import type { TelephonyAdapter, OutboundCallParams } from '../../src/backend/telephony/telephony-adapter.js';
+import type { TelephonyAdapter, OutboundCallParams, IncomingCallHandler } from '../../src/backend/telephony/telephony-adapter.js';
 
 export class MockTelephonyAdapter implements TelephonyAdapter {
   calls: OutboundCallParams[] = [];
@@ -30,5 +30,13 @@ export class MockTelephonyAdapter implements TelephonyAdapter {
 
   sendAudio(_providerCallId: string, chunk: Buffer): void {
     this.sentAudio.push(chunk);
+  }
+
+  clearAudio(_providerCallId: string): void {
+    // no-op in mock
+  }
+
+  setIncomingCallHandler(_handler: IncomingCallHandler): void {
+    // no-op in mock
   }
 }

@@ -2,7 +2,7 @@ import WebSocket from 'ws';
 import type { STTAdapter, TranscriptSegmentData, TranscriptionSession } from '../speech-adapter.js';
 
 const ELEVENLABS_STT_URL =
-  'wss://api.elevenlabs.io/v1/speech-to-text/realtime?audio_format=ulaw_8000&commit_strategy=vad&model_id=scribe_v1';
+  'wss://api.elevenlabs.io/v1/speech-to-text/realtime?audio_format=ulaw_8000&commit_strategy=vad&model_id=scribe_v2_realtime&vad_silence_threshold_secs=0.3';
 
 export interface ElevenLabsSTTConfig {
   apiKey: string;
@@ -28,6 +28,7 @@ export class ElevenLabsSTT implements STTAdapter {
 
     ws.on('open', () => {
       isOpen = true;
+      process.stderr.write('[ElevenLabs STT] WebSocket open\n');
       for (const chunk of queue) {
         ws.send(JSON.stringify({
           message_type: 'input_audio_chunk',
@@ -38,6 +39,7 @@ export class ElevenLabsSTT implements STTAdapter {
     });
 
     ws.on('message', (raw: unknown) => {
+      process.stderr.write(`[ElevenLabs STT] message: ${String(raw).slice(0, 200)}\n`);
       let msg: Record<string, unknown>;
       try {
         msg = JSON.parse(String(raw));
@@ -45,7 +47,7 @@ export class ElevenLabsSTT implements STTAdapter {
         return;
       }
 
-      const type = msg['type'] as string;
+      const type = msg['message_type'] as string;
       const text = msg['text'] as string;
 
       if (type === 'partial_transcript') {
@@ -55,7 +57,11 @@ export class ElevenLabsSTT implements STTAdapter {
       }
     });
 
-    ws.on('error', (err) => { process.stderr.write(`ElevenLabs STT error: ${err.message}\n`); });
+    ws.on('close', (code, reason) => {
+      process.stderr.write(`[ElevenLabs STT] WebSocket closed: ${code} ${reason}\n`);
+    });
+
+    ws.on('error', (err) => { process.stderr.write(`[ElevenLabs STT] error: ${err.message}\n`); });
 
     return {
       sendAudio(chunk: Buffer): void {

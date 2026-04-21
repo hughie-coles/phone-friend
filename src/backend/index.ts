@@ -1,14 +1,16 @@
 // src/backend/index.ts
+import 'dotenv/config';
 import Fastify from 'fastify';
 import { SessionRegistry } from './calls/session-registry.js';
 import { PublisherRegistry } from './events/event-publisher.js';
 import { PolicyEngine } from './policy/policy-engine.js';
-import { callsRoute } from './api/routes/calls.js';
+import { callsRoute, type InboundCallConfig } from './api/routes/calls.js';
 import { eventsRoute } from './api/routes/events.js';
 import { controlRoute } from './api/routes/control.js';
 import { createRuntime } from './runtime/create-runtime.js';
 import type { TelephonyAdapter } from './telephony/telephony-adapter.js';
 import type { SpeechAdapter } from './speech/speech-adapter.js';
+import { DEFAULTS } from '../shared/constants/defaults.js';
 
 const USE_MOCKS = process.env.USE_MOCKS !== 'false';
 
@@ -81,7 +83,19 @@ async function start() {
   const runtime = createRuntime();
   const backendBaseUrl = process.env.PHONE_FRIEND_BACKEND_BASE_URL ?? 'http://localhost:3000';
 
-  await fastify.register(callsRoute, { sessions, publishers, policy, telephony, speech, runtime, backendBaseUrl });
+  const inboundObjective = process.env.PHONE_FRIEND_DEFAULT_OBJECTIVE ?? '';
+  const inbound: InboundCallConfig | undefined = inboundObjective ? {
+    objective: inboundObjective,
+    voice: process.env.PHONE_FRIEND_DEFAULT_VOICE ?? DEFAULTS.voice,
+    disclosure: process.env.PHONE_FRIEND_DISCLOSURE_DEFAULT === 'on',
+    transcript: true,
+    maxDurationSeconds: DEFAULTS.maxDurationSeconds,
+    greetingTimeoutSeconds: DEFAULTS.greetingTimeoutSeconds,
+    postTurnSilenceSeconds: DEFAULTS.postTurnSilenceSeconds,
+    captionMode: DEFAULTS.captionMode,
+  } : undefined;
+
+  await fastify.register(callsRoute, { sessions, publishers, policy, telephony, speech, runtime, backendBaseUrl, inbound });
   await fastify.register(eventsRoute, { sessions, publishers });
   await fastify.register(controlRoute, { sessions, publishers, telephony });
 

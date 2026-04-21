@@ -43,7 +43,7 @@ export class SpeechmaticsSTT implements STTAdapter {
           language: 'en',
           enable_partials: true,
           max_delay: 1.5,
-          end_of_utterance_silence_trigger: 0.7,
+          conversation_config: { end_of_utterance_silence_trigger: 0.7 },
         },
         audio_format: { type: 'raw', encoding: 'mulaw', sample_rate: 8000 },
       }));
@@ -55,6 +55,11 @@ export class SpeechmaticsSTT implements STTAdapter {
         msg = JSON.parse(String(raw)) as SpeechmaticsMessage;
       } catch {
         return;
+      }
+      if (msg.message === 'Error') {
+        process.stderr.write(`[Speechmatics STT] error: ${String(raw)}\n`);
+      } else {
+        process.stderr.write(`[Speechmatics STT] message: ${msg.message}\n`);
       }
 
       if (msg.message === 'RecognitionStarted') {

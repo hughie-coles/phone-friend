@@ -1,27 +1,12 @@
 // src/cli/commands/call.ts
-import * as path from 'node:path';
 import * as fs from 'node:fs/promises';
 import EventSource from 'eventsource';
 import { isE164PlusOne } from '../../shared/validation/phone-number.js';
 import { DEFAULTS } from '../../shared/constants/defaults.js';
 import { ArtifactWriter } from '../artifacts/writer.js';
 import { Renderer } from '../ui/renderer.js';
+import { parseCallFlags, type CallCommandOptions } from './parse-flags.js';
 import type { CallEvent } from '../../shared/schema/events.js';
-
-export interface CallCommandOptions {
-  from?: string;
-  voice?: string;
-  promptFile?: string;
-  objective?: string;
-  disclosure?: string;
-  transcript?: string;
-  recording?: string;
-  maxDurationSeconds?: string;
-  greetingTimeoutSeconds?: string;
-  postTurnSilenceSeconds?: string;
-  captionMode?: string;
-  backendTimeoutSeconds?: string;
-}
 
 function exitError(code: number, message: string): never {
   console.error(message);
@@ -53,22 +38,25 @@ export async function runCall(destination: string, opts: CallCommandOptions): Pr
 
   const baseUrl = process.env.PHONE_FRIEND_BASE_URL;
   if (!baseUrl) exitError(1, 'Missing PHONE_FRIEND_BASE_URL');
-  const voice = opts.voice ?? process.env.PHONE_FRIEND_DEFAULT_VOICE ?? DEFAULTS.voice;
-  const disclosure = (opts.disclosure ?? process.env.PHONE_FRIEND_DISCLOSURE_DEFAULT ?? 'off') === 'on';
-  const transcript = (opts.transcript ?? 'on') === 'on';
-  const recording = (opts.recording ?? 'off') === 'on';
-  const maxDuration = parseInt(opts.maxDurationSeconds ?? String(DEFAULTS.maxDurationSeconds));
-  const greetingTimeout = parseFloat(opts.greetingTimeoutSeconds ?? String(DEFAULTS.greetingTimeoutSeconds));
-  const postTurnSilence = parseInt(opts.postTurnSilenceSeconds ?? String(DEFAULTS.postTurnSilenceSeconds));
-  const captionMode = (opts.captionMode ?? DEFAULTS.captionMode) as 'off' | 'final' | 'partial';
+  // Parse and validate all flags
+  const parseResult = parseCallFlags(opts);
+  if ('exitCode' in parseResult) {
+    exitError(parseResult.exitCode, parseResult.message);
+  }
+
+  const {
+    voice,
+    disclosure,
+    transcript,
+    recording,
+    maxDurationSeconds: maxDuration,
+    greetingTimeoutSeconds: greetingTimeout,
+    postTurnSilenceSeconds: postTurnSilence,
+    captionMode,
+    backendTimeoutSeconds: backendTimeout,
+  } = parseResult;
+
   const artifactRoot = process.env.PHONE_FRIEND_ARTIFACT_ROOT ?? './calls';
-
-  if (isNaN(maxDuration)) exitError(1, `Invalid --max-duration-seconds: must be an integer`);
-  if (isNaN(greetingTimeout)) exitError(1, `Invalid --greeting-timeout-seconds: must be a number`);
-  if (isNaN(postTurnSilence)) exitError(1, `Invalid --post-turn-silence-seconds: must be an integer`);
-
-  const backendTimeout = parseInt(opts.backendTimeoutSeconds ?? String(DEFAULTS.backendTimeoutSeconds));
-  if (isNaN(backendTimeout)) exitError(1, `Invalid --backend-timeout-seconds: must be an integer`);
 
   // --- Create session via backend ---
   let callId: string;
@@ -166,6 +154,7 @@ export async function runCall(destination: string, opts: CallCommandOptions): Pr
       await writer.onEvent(event);
 
       if (event.type === 'call.ended') {
+        intentionalClose = true;
         await writer.writeMetadata({
           call_id: callId,
           destination,

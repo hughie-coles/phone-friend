@@ -1,7 +1,8 @@
 import OpenAI from 'openai';
 import type { ChatCompletionTool } from 'openai/resources/chat/completions.js';
 import { buildPrompt } from './prompt-builder.js';
-import type { ConversationRuntime, ConversationContext, TurnResult } from './conversation-runtime.js';
+import type { ConversationRuntime, ConversationContext, TurnResult, StreamedTurn } from './conversation-runtime.js';
+import { JsonTextExtractor } from './conversation-runtime.js';
 
 const RESPONSE_TOOL: ChatCompletionTool = {
   type: 'function',
@@ -81,5 +82,48 @@ export class OpenRouterRuntime implements ConversationRuntime {
       shouldEndCall: input.should_end_call,
       endReason: input.end_reason,
     };
+  }
+
+  streamResponse(ctx: ConversationContext): StreamedTurn {
+    const promptText = buildPrompt({
+      objective: ctx.objective,
+      prompt: ctx.prompt,
+      history: ctx.history,
+      turnTrigger: ctx.turnTrigger,
+    });
+    const extractor = new JsonTextExtractor();
+    let fullArgs = '';
+    let resolveResult!: (r: TurnResult) => void;
+    let rejectResult!: (e: unknown) => void;
+    const result = new Promise<TurnResult>((res, rej) => { resolveResult = res; rejectResult = rej; });
+
+    const self = this;
+    const textChunks = (async function* () {
+      try {
+        const stream = await self.client.chat.completions.create({
+          model: self.model,
+          max_tokens: 512,
+          tools: [RESPONSE_TOOL],
+          tool_choice: { type: 'function', function: { name: 'conversation_response' } },
+          stream: true as const,
+          messages: [{ role: 'user', content: promptText }],
+        });
+        for await (const chunk of stream) {
+          const delta = chunk.choices[0]?.delta?.tool_calls?.[0]?.function?.arguments ?? '';
+          if (delta) {
+            fullArgs += delta;
+            const text = extractor.feed(delta);
+            if (text) yield text;
+          }
+        }
+        const input = JSON.parse(fullArgs) as { text: string; should_end_call: boolean; end_reason?: string };
+        resolveResult({ text: input.text, shouldEndCall: input.should_end_call, endReason: input.end_reason });
+      } catch (e) {
+        rejectResult(e);
+        throw e;
+      }
+    })();
+
+    return { textChunks, result };
   }
 }

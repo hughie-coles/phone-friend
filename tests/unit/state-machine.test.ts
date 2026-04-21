@@ -14,6 +14,7 @@ describe('isTerminalState', () => {
 
 describe('canTransition', () => {
   it('allows VALIDATING -> DIALING', () => expect(canTransition('VALIDATING', 'DIALING')).toBe(true));
+  it('allows VALIDATING -> ANSWERED (inbound calls skip DIALING/RINGING)', () => expect(canTransition('VALIDATING', 'ANSWERED')).toBe(true));
   it('allows DIALING -> RINGING', () => expect(canTransition('DIALING', 'RINGING')).toBe(true));
   it('allows RINGING -> ANSWERED', () => expect(canTransition('RINGING', 'ANSWERED')).toBe(true));
   it('allows ANSWERED -> DISCLOSURE_PLAYING', () => expect(canTransition('ANSWERED', 'DISCLOSURE_PLAYING')).toBe(true));

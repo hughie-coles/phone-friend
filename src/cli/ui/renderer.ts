@@ -37,6 +37,9 @@ export class Renderer {
           console.log(`Duration: ${event.duration_seconds}s`);
         }
         console.log(`End reason: ${event.end_reason}`);
+        if (event.message) {
+          console.log(`Error detail: ${event.message}`);
+        }
         break;
 
       case 'transcript.segment':

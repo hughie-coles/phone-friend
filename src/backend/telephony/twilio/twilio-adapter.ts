@@ -2,10 +2,12 @@
 import twilio from 'twilio';
 import type { FastifyInstance } from 'fastify';
 import type { SocketStream } from '@fastify/websocket';
+import { randomUUID } from 'node:crypto';
 import type {
   TelephonyAdapter,
   OutboundCallParams,
   TelephonyCallEvent,
+  IncomingCallHandler,
 } from '../telephony-adapter.js';
 import { normalizeTwilioStatus } from './twilio-normalizer.js';
 
@@ -20,26 +22,80 @@ interface ActiveCall {
   onEvent: (event: TelephonyCallEvent) => void;
   providerCallId: string;
   ws?: SocketStream['socket'];
+  streamSid?: string;
 }
 
 export class TwilioAdapter implements TelephonyAdapter {
   private client: ReturnType<typeof twilio>;
   private activeCalls = new Map<string, ActiveCall>();
+  private incomingCallHandler?: IncomingCallHandler;
 
   constructor(private config: TwilioAdapterConfig) {
     this.client = twilio(config.accountSid, config.authToken);
   }
 
+  setIncomingCallHandler(handler: IncomingCallHandler): void {
+    this.incomingCallHandler = handler;
+  }
+
   registerRoutes(fastify: FastifyInstance): void {
-    // 1. TwiML
-    fastify.get('/telephony/twilio/twiml/:callId', async (request, reply) => {
+    fastify.addContentTypeParser(
+      'application/x-www-form-urlencoded',
+      { parseAs: 'string' },
+      (_req, body, done) => {
+        done(null, Object.fromEntries(new URLSearchParams(body as string)));
+      },
+    );
+
+    // 1. Inbound call webhook
+    fastify.post('/telephony/twilio/incoming', async (request, reply) => {
+      // Validate Twilio signature to prevent unauthorized webhook invocations
+      const signature = (request.headers['x-twilio-signature'] ?? '') as string;
+      const webhookUrl = `${this.config.publicBaseUrl}/telephony/twilio/incoming`;
+      const body = request.body as Record<string, string>;
+      if (!twilio.validateRequest(this.config.authToken, signature, webhookUrl, body)) {
+        return reply.status(403).send();
+      }
+
+      const providerCallId = body['CallSid'];
+      const callerNumber = body['From'];
+      const receivingNumber = body['To'];
+      if (!providerCallId || !callerNumber || !receivingNumber) {
+        return reply.status(400).send();
+      }
+
+      const callId = `call_${randomUUID().replace(/-/g, '').slice(0, 16)}`;
+
+      const result = this.incomingCallHandler?.({
+        callId,
+        callerNumber,
+        receivingNumber,
+        providerCallId,
+      }) ?? null;
+
+      if (!result) {
+        return reply.type('text/xml').send(
+          `<?xml version="1.0" encoding="UTF-8"?><Response><Reject/></Response>`,
+        );
+      }
+
+      this.activeCalls.set(callId, { onEvent: result.onEvent, providerCallId });
+
+      const wsUrl = `${this.config.publicBaseUrl.replace(/^https?/, 'wss')}/telephony/twilio/media/${callId}`;
+      return reply.type('text/xml').send(
+        `<?xml version="1.0" encoding="UTF-8"?><Response><Connect><Stream url="${wsUrl}"/></Connect></Response>`,
+      );
+    });
+
+    // 2. TwiML (outbound)
+    fastify.post('/telephony/twilio/twiml/:callId', async (request, reply) => {
       const { callId } = request.params as { callId: string };
       const wsUrl = `${this.config.publicBaseUrl.replace(/^https?/, 'wss')}/telephony/twilio/media/${callId}`;
       const twiml = `<?xml version="1.0" encoding="UTF-8"?><Response><Connect><Stream url="${wsUrl}"/></Connect></Response>`;
       return reply.type('text/xml').send(twiml);
     });
 
-    // 2. Status callback
+    // 3. Status callback
     fastify.post('/telephony/twilio/status/:callId', async (request, reply) => {
       const { callId } = request.params as { callId: string };
       const body = request.body as Record<string, string>;
@@ -84,6 +140,7 @@ export class TwilioAdapter implements TelephonyAdapter {
           const event = msg['event'] as string;
 
           if (event === 'start') {
+            call.streamSid = msg['streamSid'] as string;
             call.onEvent({ type: 'answered' });
           }
 
@@ -102,7 +159,9 @@ export class TwilioAdapter implements TelephonyAdapter {
         connection.socket.on('close', () => {
           const activeCall = this.activeCalls.get(callId);
           if (activeCall?.ws === connection.socket) {
-            activeCall.ws = undefined;
+            // WebSocket closed without a stop frame (network drop) — clean up the session
+            activeCall.onEvent({ type: 'completed' });
+            this.activeCalls.delete(callId);
           }
         });
       },
@@ -120,7 +179,6 @@ export class TwilioAdapter implements TelephonyAdapter {
       statusCallback: statusCallbackUrl,
       statusCallbackMethod: 'POST',
       statusCallbackEvent: ['initiated', 'ringing', 'answered', 'completed'],
-      timeout: params.maxDurationSeconds,
     });
 
     this.activeCalls.set(params.callId, {
@@ -137,9 +195,24 @@ export class TwilioAdapter implements TelephonyAdapter {
 
   sendAudio(providerCallId: string, chunk: Buffer): void {
     for (const call of this.activeCalls.values()) {
-      if (call.providerCallId === providerCallId && call.ws) {
+      if (call.providerCallId === providerCallId) {
+        if (!call.ws || !call.streamSid) {
+          process.stderr.write(`[TwilioAdapter] sendAudio: ws=${!!call.ws} streamSid=${call.streamSid ?? 'unset'}\n`);
+          break;
+        }
         const payload = chunk.toString('base64');
-        call.ws.send(JSON.stringify({ event: 'media', media: { payload } }));
+        call.ws.send(JSON.stringify({ event: 'media', streamSid: call.streamSid, media: { payload } }));
+        break;
+      }
+    }
+  }
+
+  clearAudio(providerCallId: string): void {
+    for (const call of this.activeCalls.values()) {
+      if (call.providerCallId === providerCallId) {
+        if (call.ws && call.streamSid) {
+          call.ws.send(JSON.stringify({ event: 'clear', streamSid: call.streamSid }));
+        }
         break;
       }
     }

@@ -18,7 +18,7 @@ export class ArtifactWriter {
   get callDirectory(): string { return this.callDir; }
 
   async initialize(): Promise<void> {
-    await fs.mkdir(this.callDir, { recursive: false });
+    await fs.mkdir(this.callDir, { recursive: true });
   }
 
   async onEvent(event: CallEvent): Promise<void> {

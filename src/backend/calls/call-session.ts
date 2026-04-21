@@ -28,8 +28,8 @@ export class CallSession {
   private _endedAt?: string;
   private _providerCallId?: string;
 
-  constructor(config: CallSessionConfig) {
-    this.callId = `call_${randomUUID().replace(/-/g, '').slice(0, 16)}`;
+  constructor(config: CallSessionConfig, callId?: string) {
+    this.callId = callId ?? `call_${randomUUID().replace(/-/g, '').slice(0, 16)}`;
     this.config = config;
     this.startedAt = new Date().toISOString();
   }

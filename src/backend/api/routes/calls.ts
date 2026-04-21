@@ -11,6 +11,18 @@ import type { ConversationRuntime } from '../../runtime/conversation-runtime.js'
 import { MediaRuntime } from '../../media/media-runtime.js';
 import type { CaptionMode, EndReason } from '../../../shared/schema/events.js';
 
+export interface InboundCallConfig {
+  objective: string;
+  voice: string;
+  prompt?: string;
+  disclosure: boolean;
+  transcript: boolean;
+  maxDurationSeconds: number;
+  greetingTimeoutSeconds: number;
+  postTurnSilenceSeconds: number;
+  captionMode: CaptionMode;
+}
+
 export interface CallsRouteOptions {
   sessions: SessionRegistry;
   publishers: PublisherRegistry;
@@ -19,6 +31,8 @@ export interface CallsRouteOptions {
   speech: SpeechAdapter;
   runtime: ConversationRuntime;
   backendBaseUrl: string;
+  /** When set, inbound calls to the Twilio number are answered by the agent. */
+  inbound?: InboundCallConfig;
 }
 
 export async function callsRoute(fastify: FastifyInstance, opts: CallsRouteOptions) {
@@ -135,6 +149,9 @@ export async function callsRoute(fastify: FastifyInstance, opts: CallsRouteOptio
                 sendAudio: (chunk) => {
                   opts.telephony.sendAudio(providerCallIdRef, chunk);
                 },
+                clearAudio: () => {
+                  opts.telephony.clearAudio(providerCallIdRef);
+                },
               });
 
               mediaRuntime.startTranscription();
@@ -198,4 +215,93 @@ export async function callsRoute(fastify: FastifyInstance, opts: CallsRouteOptio
       control_url: `/v1/calls/${session.callId}/control`,
     });
   });
+
+  if (opts.inbound) {
+    opts.telephony.setIncomingCallHandler?.((params) => {
+      const cfg = opts.inbound!;
+      const session = new CallSession({
+        destination: params.callerNumber,
+        from: params.receivingNumber,
+        objective: cfg.objective,
+        voice: cfg.voice,
+        prompt: cfg.prompt,
+        disclosure: cfg.disclosure,
+        transcript: cfg.transcript,
+        recording: false,
+        maxDurationSeconds: cfg.maxDurationSeconds,
+        greetingTimeoutSeconds: cfg.greetingTimeoutSeconds,
+        postTurnSilenceSeconds: cfg.postTurnSilenceSeconds,
+        captionMode: cfg.captionMode,
+      }, params.callId);
+
+      opts.sessions.add(session);
+      const publisher = opts.publishers.create(session.callId);
+      session.setProviderCallId(params.providerCallId);
+
+      let mediaRuntime: MediaRuntime | undefined;
+
+      return {
+        onEvent: (event) => {
+          if (session.isTerminal()) return;
+
+          if (event.type === 'answered') {
+            session.transitionTo('ANSWERED');
+            publisher.publish({
+              type: 'call.state_changed',
+              call_id: session.callId,
+              timestamp: new Date().toISOString(),
+              state: 'ANSWERED',
+              previous_state: 'VALIDATING',
+            });
+
+            mediaRuntime = new MediaRuntime({
+              session,
+              speechAdapter: opts.speech,
+              conversationRuntime: opts.runtime,
+              publisher,
+              onCallEnd: (endReason) => {
+                if (session.isTerminal()) return;
+                const isFail = endReason === 'media_error' || endReason === 'provider_error';
+                session.transitionTo(isFail ? 'FAILED' : 'COMPLETED', endReason as EndReason);
+                publisher.publish({
+                  type: 'call.ended',
+                  call_id: session.callId,
+                  timestamp: new Date().toISOString(),
+                  state: isFail ? 'FAILED' : 'COMPLETED',
+                  end_reason: endReason as EndReason,
+                  duration_seconds: session.durationSeconds(),
+                });
+              },
+              sendAudio: (chunk) => opts.telephony.sendAudio(params.providerCallId, chunk),
+              clearAudio: () => opts.telephony.clearAudio(params.providerCallId),
+            });
+
+            mediaRuntime.startTranscription();
+            mediaRuntime.start();
+          }
+
+          if (event.type === 'audio_chunk' && mediaRuntime) {
+            mediaRuntime.receiveAudio(event.chunk);
+          }
+
+          if (event.type === 'completed' || event.type === 'failed') {
+            const endReason: EndReason = event.type === 'completed' ? 'remote_hangup' : 'provider_error';
+            if (!session.isTerminal()) {
+              const isFail = event.type === 'failed';
+              session.transitionTo(isFail ? 'FAILED' : 'COMPLETED', endReason);
+              publisher.publish({
+                type: 'call.ended',
+                call_id: session.callId,
+                timestamp: new Date().toISOString(),
+                state: isFail ? 'FAILED' : 'COMPLETED',
+                end_reason: endReason,
+                duration_seconds: session.durationSeconds(),
+              });
+            }
+            mediaRuntime?.dispose();
+          }
+        },
+      };
+    });
+  }
 }

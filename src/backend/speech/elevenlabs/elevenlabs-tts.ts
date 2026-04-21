@@ -26,7 +26,8 @@ export class ElevenLabsTTS implements TTSAdapter {
     });
 
     if (!response.ok) {
-      throw new Error(`ElevenLabs TTS error: ${response.status}`);
+      const body = await response.text().catch(() => '');
+      throw new Error(`ElevenLabs TTS error: ${response.status} (voice_id="${voiceId}") ${body}`);
     }
 
     if (!response.body) {

@@ -1,7 +1,7 @@
 import type { CallState } from '../../shared/schema/events.js';
 
 const VALID_TRANSITIONS: Record<CallState, CallState[]> = {
-  VALIDATING: ['DIALING', 'FAILED'],
+  VALIDATING: ['DIALING', 'ANSWERED', 'FAILED'],
   DIALING: ['RINGING', 'COMPLETED', 'FAILED'],
   RINGING: ['ANSWERED', 'COMPLETED', 'FAILED'],
   ANSWERED: ['DISCLOSURE_PLAYING', 'ACTIVE', 'COMPLETED', 'FAILED'],

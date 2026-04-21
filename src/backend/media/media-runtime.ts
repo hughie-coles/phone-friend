@@ -1,17 +1,13 @@
 // src/backend/media/media-runtime.ts
 import type { SpeechAdapter, TranscriptionSession } from '../speech/speech-adapter.js';
 import type { ConversationRuntime, TranscriptEntry } from '../runtime/conversation-runtime.js';
+import { popSentences } from '../runtime/conversation-runtime.js';
 import type { EventPublisher } from '../events/event-publisher.js';
 import type { CallSession } from '../calls/call-session.js';
 import { TurnManager } from '../runtime/turn-manager.js';
 import {
   DISCLOSURE_MESSAGE,
   SILENCE_REPROMPT,
-  CLOSING_COMPLETED,
-  CLOSING_DECLINED,
-  CLOSING_ASKED_TO_END,
-  CLOSING_DO_NOT_CONTACT,
-  CLOSING_UNPRODUCTIVE,
 } from '../../shared/constants/templates.js';
 
 export interface MediaRuntimeConfig {
@@ -21,6 +17,7 @@ export interface MediaRuntimeConfig {
   publisher: EventPublisher;
   onCallEnd: (endReason: string) => void;
   sendAudio: (chunk: Buffer) => void;
+  clearAudio: () => void;
 }
 
 export class MediaRuntime {
@@ -29,7 +26,6 @@ export class MediaRuntime {
   private transcriptionSession: TranscriptionSession | undefined;
   private activeTurnId: string | undefined;
   private abortedTurnId: string | undefined;
-  private pendingEndCall: string | undefined;
 
   constructor(private cfg: MediaRuntimeConfig) {
     const session = cfg.session;
@@ -38,13 +34,13 @@ export class MediaRuntime {
       {
         greetingTimeoutSeconds: session.config.greetingTimeoutSeconds,
         postTurnSilenceSeconds: session.config.postTurnSilenceSeconds,
+        postSpeakCooldownSeconds: 0.5,
       },
       {
-        onGenerate: async (trigger, turnId) => {
+        onTurn: async (trigger, turnId, setSpeaking) => {
           this.activeTurnId = turnId;
-          // Reset per-turn state. If a previous end-call utterance was interrupted,
-          // the callee barge-in cancels the pending termination — the new turn takes over.
-          this.pendingEndCall = undefined;
+          const turnStart = Date.now();
+
           cfg.publisher.publish({
             type: 'agent.generation_started',
             call_id: session.callId,
@@ -53,7 +49,7 @@ export class MediaRuntime {
             trigger,
           });
 
-          const result = await cfg.conversationRuntime.generateResponse({
+          const { textChunks, result } = cfg.conversationRuntime.streamResponse({
             callId: session.callId,
             objective: session.config.objective,
             prompt: session.config.prompt,
@@ -61,57 +57,101 @@ export class MediaRuntime {
             turnTrigger: trigger,
           });
 
+          let pendingText = '';
+          let totalBytesSent = 0;
+          let speakingStarted = false;
+          let firstAudioSent = false;
+
+          const speakSentence = async (sentence: string): Promise<void> => {
+            if (!speakingStarted) {
+              setSpeaking();
+              speakingStarted = true;
+            }
+            for await (const chunk of cfg.speechAdapter.synthesize(sentence, session.config.voice)) {
+              if (this.abortedTurnId === turnId) return;
+              if (!firstAudioSent) {
+                firstAudioSent = true;
+                process.stderr.write(`[Latency] TTS first audio turnId=${turnId} elapsed=${Date.now() - turnStart}ms\n`);
+              }
+              totalBytesSent += chunk.length;
+              cfg.sendAudio(chunk);
+            }
+          };
+
+          const sentenceQueue: string[] = [];
+          let llmDone = false;
+          let firstTokenLogged = false;
+
+          const llmTask = (async () => {
+            for await (const chunk of textChunks) {
+              if (this.abortedTurnId === turnId) break;
+              if (!firstTokenLogged) {
+                firstTokenLogged = true;
+                process.stderr.write(`[Latency] LLM first token turnId=${turnId} elapsed=${Date.now() - turnStart}ms\n`);
+              }
+              pendingText += chunk;
+              const [sentences, remainder] = popSentences(pendingText);
+              pendingText = remainder;
+              sentenceQueue.push(...sentences);
+            }
+            if (pendingText.trim() && this.abortedTurnId !== turnId) {
+              sentenceQueue.push(pendingText.trim());
+              pendingText = '';
+            }
+            llmDone = true;
+          })();
+
+          const ttsTask = (async () => {
+            while (!llmDone || sentenceQueue.length > 0) {
+              if (sentenceQueue.length > 0 && this.abortedTurnId !== turnId) {
+                await speakSentence(sentenceQueue.shift()!);
+              } else {
+                await new Promise<void>(r => setTimeout(r, 10));
+              }
+            }
+          })();
+
+          await Promise.all([llmTask, ttsTask]);
+
+          // Wait for buffered audio to finish playing (ulaw_8000 = 8000 bytes/sec)
+          if (totalBytesSent > 0 && this.abortedTurnId !== turnId) {
+            const playbackMs = Math.ceil(totalBytesSent / 8) + 200;
+            const deadline = Date.now() + playbackMs;
+            while (this.abortedTurnId !== turnId && Date.now() < deadline) {
+              await new Promise<void>(r => setTimeout(r, Math.min(50, deadline - Date.now())));
+            }
+          }
+
+          const turnResult = await result;
+
           cfg.publisher.publish({
             type: 'agent.generation_completed',
             call_id: session.callId,
             timestamp: new Date().toISOString(),
             turn_id: turnId,
-            text: result.text,
-            should_end_call: result.shouldEndCall,
-            end_reason: result.endReason,
+            text: turnResult.text,
+            should_end_call: turnResult.shouldEndCall,
+            end_reason: turnResult.endReason,
           });
 
-          if (result.shouldEndCall) {
-            this.pendingEndCall = result.endReason ?? 'agent_completed';
-            return this.resolveClosingTemplate(result.endReason);
-          }
-
-          return result.text;
-        },
-
-        onSpeak: async (text, turnId) => {
-          cfg.publisher.publish({
-            type: 'agent.speaking_started',
-            call_id: session.callId,
-            timestamp: new Date().toISOString(),
-            turn_id: turnId,
-            text,
-          });
-
-          this.addToHistory('agent', text);
+          this.addToHistory('agent', turnResult.text);
           cfg.publisher.publish({
             type: 'transcript.finalized',
             call_id: session.callId,
             timestamp: new Date().toISOString(),
             speaker: 'agent',
-            text,
+            text: turnResult.text,
             final: true,
           });
 
-          for await (const chunk of cfg.speechAdapter.synthesize(text, session.config.voice)) {
-            if (this.abortedTurnId === turnId) break;
-            cfg.sendAudio(chunk);
-          }
-
-          if (this.pendingEndCall && this.abortedTurnId !== turnId) {
-            const reason = this.pendingEndCall;
-            this.pendingEndCall = undefined;
-            cfg.onCallEnd(reason);
+          if (turnResult.shouldEndCall && this.abortedTurnId !== turnId) {
+            cfg.onCallEnd(turnResult.endReason ?? 'agent_completed');
           }
         },
 
         onInterrupt: (turnId) => {
           this.abortedTurnId = turnId;
+          cfg.clearAudio();
           cfg.publisher.publish({
             type: 'agent.speaking_interrupted',
             call_id: session.callId,
@@ -210,6 +250,7 @@ export class MediaRuntime {
       session.callId,
       (segment) => {
         if (!segment.final) {
+          this.turnManager.onCalleeBargeIn();
           if (session.config.captionMode === 'partial') {
             this.cfg.publisher.publish({
               type: 'transcript.segment',
@@ -222,6 +263,8 @@ export class MediaRuntime {
           }
           return;
         }
+
+        if (!segment.text.trim()) return;
 
         this.addToHistory('callee', segment.text);
         this.cfg.publisher.publish({
@@ -242,20 +285,9 @@ export class MediaRuntime {
     this.history.push({ speaker, text, timestamp: new Date().toISOString() });
   }
 
-  private resolveClosingTemplate(endReason?: string): string {
-    switch (endReason) {
-      case 'recipient_declined': return CLOSING_DECLINED;
-      case 'recipient_asked_to_end': return CLOSING_ASKED_TO_END;
-      case 'do_not_contact': return CLOSING_DO_NOT_CONTACT;
-      case 'irrecoverable': return CLOSING_UNPRODUCTIVE;
-      default: return CLOSING_COMPLETED;
-    }
-  }
-
   dispose(): void {
-    // Abort any in-flight synthesis so onSpeak's for-await loop exits cleanly.
+    // Abort any in-flight synthesis so TTS loops exit cleanly.
     this.abortedTurnId = this.activeTurnId;
-    this.pendingEndCall = undefined;
     this.transcriptionSession?.close();
     this.turnManager.dispose();
   }
