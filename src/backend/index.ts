@@ -6,7 +6,7 @@ import { PolicyEngine } from './policy/policy-engine.js';
 import { callsRoute } from './api/routes/calls.js';
 import { eventsRoute } from './api/routes/events.js';
 import { controlRoute } from './api/routes/control.js';
-import { AnthropicRuntime } from './runtime/anthropic-runtime.js';
+import { createRuntime } from './runtime/create-runtime.js';
 import type { TelephonyAdapter } from './telephony/telephony-adapter.js';
 import type { SpeechAdapter } from './speech/speech-adapter.js';
 
@@ -62,7 +62,7 @@ async function start() {
     speech = new ElevenLabsSpeechAdapter({ apiKey: elevenLabsApiKey });
   }
 
-  const runtime = new AnthropicRuntime();
+  const runtime = createRuntime();
   const backendBaseUrl = process.env.PHONE_FRIEND_BACKEND_BASE_URL ?? 'http://localhost:3000';
 
   await fastify.register(callsRoute, { sessions, publishers, policy, telephony, speech, runtime, backendBaseUrl });
