@@ -1,5 +1,5 @@
 import WebSocket from 'ws';
-import type { TranscriptSegmentData, TranscriptionSession } from '../speech-adapter.js';
+import type { STTAdapter, TranscriptSegmentData, TranscriptionSession } from '../speech-adapter.js';
 
 const ELEVENLABS_STT_URL =
   'wss://api.elevenlabs.io/v1/speech-to-text/realtime?audio_format=ulaw_8000&commit_strategy=vad&model_id=scribe_v1';
@@ -8,7 +8,7 @@ export interface ElevenLabsSTTConfig {
   apiKey: string;
 }
 
-export class ElevenLabsSTT {
+export class ElevenLabsSTT implements STTAdapter {
   constructor(
     private config: ElevenLabsSTTConfig,
     private WsClass: typeof WebSocket = WebSocket,

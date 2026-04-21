@@ -1,3 +1,5 @@
+import type { TTSAdapter } from '../speech-adapter.js';
+
 const ELEVENLABS_BASE = 'https://api.elevenlabs.io';
 const MODEL_ID = 'eleven_turbo_v2_5';
 
@@ -5,7 +7,7 @@ export interface ElevenLabsTTSConfig {
   apiKey: string;
 }
 
-export class ElevenLabsTTS {
+export class ElevenLabsTTS implements TTSAdapter {
   constructor(
     private config: ElevenLabsTTSConfig,
     private fetchFn: typeof fetch = fetch,
