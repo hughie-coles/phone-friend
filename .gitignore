@@ -3,3 +3,4 @@ dist/
 .env
 /calls/
 *.local
+.worktrees/
