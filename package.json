@@ -23,12 +23,15 @@
     "eventsource": "^2.0.2",
     "fastify": "^4.26.0",
     "mu-law": "^0.0.1",
+    "openai": "^6.34.0",
     "twilio": "^5.3.0",
     "uuid": "^9.0.0",
     "ws": "^8.17.0",
     "zod": "^3.22.4"
   },
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "devDependencies": {
     "@types/eventsource": "^1.1.15",
     "@types/node": "^20.12.0",
