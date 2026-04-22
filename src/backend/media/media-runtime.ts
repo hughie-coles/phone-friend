@@ -26,6 +26,7 @@ export class MediaRuntime {
   private transcriptionSession: TranscriptionSession | undefined;
   private activeTurnId: string | undefined;
   private abortedTurnId: string | undefined;
+  private lastSttFinalAt = 0;
 
   constructor(private cfg: MediaRuntimeConfig) {
     const session = cfg.session;
@@ -40,6 +41,8 @@ export class MediaRuntime {
         onTurn: async (trigger, turnId, setSpeaking) => {
           this.activeTurnId = turnId;
           const turnStart = Date.now();
+          const sttGapMs = this.lastSttFinalAt ? turnStart - this.lastSttFinalAt : null;
+          process.stderr.write(`[Latency] turn start turnId=${turnId} trigger=${trigger}${sttGapMs !== null ? ` sttGap=${sttGapMs}ms` : ''}\n`);
 
           cfg.publisher.publish({
             type: 'agent.generation_started',
@@ -56,6 +59,8 @@ export class MediaRuntime {
             history: this.history,
             turnTrigger: trigger,
           });
+          // Prevent unhandled rejection if llmTask fails before result is awaited below
+          void result.catch(() => {});
 
           let pendingText = '';
           let totalBytesSent = 0;
@@ -67,11 +72,18 @@ export class MediaRuntime {
               setSpeaking();
               speakingStarted = true;
             }
+            const ttsStart = Date.now();
+            let ttsFirstChunk = true;
             for await (const chunk of cfg.speechAdapter.synthesize(sentence, session.config.voice)) {
               if (this.abortedTurnId === turnId) return;
+              if (ttsFirstChunk) {
+                ttsFirstChunk = false;
+                process.stderr.write(`[Latency] TTS synthesis turnId=${turnId} ttsMs=${Date.now() - ttsStart}ms\n`);
+              }
               if (!firstAudioSent) {
                 firstAudioSent = true;
-                process.stderr.write(`[Latency] TTS first audio turnId=${turnId} elapsed=${Date.now() - turnStart}ms\n`);
+                const e2eMs = this.lastSttFinalAt ? Date.now() - this.lastSttFinalAt : null;
+                process.stderr.write(`[Latency] TTS first audio turnId=${turnId} fromTurnStart=${Date.now() - turnStart}ms${e2eMs !== null ? ` fromSttFinal=${e2eMs}ms` : ''}\n`);
               }
               totalBytesSent += chunk.length;
               cfg.sendAudio(chunk);
@@ -81,6 +93,7 @@ export class MediaRuntime {
           const sentenceQueue: string[] = [];
           let llmDone = false;
           let firstTokenLogged = false;
+          let firstSentenceLogged = false;
 
           const llmTask = (async () => {
             for await (const chunk of textChunks) {
@@ -92,6 +105,10 @@ export class MediaRuntime {
               pendingText += chunk;
               const [sentences, remainder] = popSentences(pendingText);
               pendingText = remainder;
+              if (!firstSentenceLogged && sentences.length > 0) {
+                firstSentenceLogged = true;
+                process.stderr.write(`[Latency] LLM first sentence turnId=${turnId} elapsed=${Date.now() - turnStart}ms\n`);
+              }
               sentenceQueue.push(...sentences);
             }
             if (pendingText.trim() && this.abortedTurnId !== turnId) {
@@ -266,6 +283,8 @@ export class MediaRuntime {
 
         if (!segment.text.trim()) return;
 
+        this.lastSttFinalAt = Date.now();
+        process.stderr.write(`[Latency] STT final callId=${session.callId}\n`);
         this.addToHistory('callee', segment.text);
         this.cfg.publisher.publish({
           type: 'transcript.finalized',

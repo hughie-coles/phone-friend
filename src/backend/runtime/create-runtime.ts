@@ -2,7 +2,7 @@ import { AnthropicRuntime } from './anthropic-runtime.js';
 import { OpenRouterRuntime } from './openrouter-runtime.js';
 import type { ConversationRuntime } from './conversation-runtime.js';
 
-export function createRuntime(provider = process.env.LLM_PROVIDER ?? 'openrouter'): ConversationRuntime {
+export function createRuntime(provider = process.env.LLM_PROVIDER ?? 'anthropic'): ConversationRuntime {
   switch (provider) {
     case 'anthropic':
       return new AnthropicRuntime();

@@ -1,5 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk';
-import { buildPrompt } from './prompt-builder.js';
+import { buildSystemPrompt, buildUserContent } from './prompt-builder.js';
 import type { ConversationRuntime, ConversationContext, TurnResult, StreamedTurn } from './conversation-runtime.js';
 import { JsonTextExtractor } from './conversation-runtime.js';
 
@@ -31,30 +31,38 @@ export interface AnthropicRuntimeOptions {
   model?: string;
 }
 
+function logUsage(usage: Anthropic.Usage): void {
+  const cacheWrite = usage.cache_creation_input_tokens ?? 0;
+  const cacheRead = usage.cache_read_input_tokens ?? 0;
+  const totalIn = usage.input_tokens + cacheWrite + cacheRead;
+  process.stderr.write(
+    `[Tokens] total_in=${totalIn} uncached=${usage.input_tokens} cache_write=${cacheWrite} cache_read=${cacheRead} output=${usage.output_tokens}\n`,
+  );
+}
+
 export class AnthropicRuntime implements ConversationRuntime {
   private client: Anthropic;
   private model: string;
 
   constructor(options: AnthropicRuntimeOptions = {}) {
     this.client = new Anthropic({ apiKey: options.apiKey ?? process.env.ANTHROPIC_API_KEY });
-    this.model = options.model ?? 'claude-sonnet-4-6';
+    this.model = options.model ?? process.env.ANTHROPIC_MODEL ?? 'claude-haiku-4-5-20251001';
   }
 
   async generateResponse(ctx: ConversationContext): Promise<TurnResult> {
-    const promptText = buildPrompt({
-      objective: ctx.objective,
-      prompt: ctx.prompt,
-      history: ctx.history,
-      turnTrigger: ctx.turnTrigger,
-    });
+    const systemText = buildSystemPrompt({ objective: ctx.objective, prompt: ctx.prompt });
+    const userContent = buildUserContent({ history: ctx.history, turnTrigger: ctx.turnTrigger });
 
     const response = await this.client.messages.create({
       model: this.model,
       max_tokens: 512,
+      system: [{ type: 'text', text: systemText, cache_control: { type: 'ephemeral' } }],
       tools: [RESPONSE_TOOL],
       tool_choice: { type: 'any' },
-      messages: [{ role: 'user', content: promptText }],
+      messages: [{ role: 'user', content: userContent }],
     });
+
+    logUsage(response.usage);
 
     const toolUse = response.content.find((b): b is Anthropic.ToolUseBlock => b.type === 'tool_use');
     if (!toolUse) throw new Error('Model did not return a tool use response');
@@ -68,20 +76,17 @@ export class AnthropicRuntime implements ConversationRuntime {
   }
 
   streamResponse(ctx: ConversationContext): StreamedTurn {
-    const promptText = buildPrompt({
-      objective: ctx.objective,
-      prompt: ctx.prompt,
-      history: ctx.history,
-      turnTrigger: ctx.turnTrigger,
-    });
+    const systemText = buildSystemPrompt({ objective: ctx.objective, prompt: ctx.prompt });
+    const userContent = buildUserContent({ history: ctx.history, turnTrigger: ctx.turnTrigger });
     const extractor = new JsonTextExtractor();
 
     const stream = this.client.messages.stream({
       model: this.model,
       max_tokens: 512,
+      system: [{ type: 'text', text: systemText, cache_control: { type: 'ephemeral' } }],
       tools: [RESPONSE_TOOL],
       tool_choice: { type: 'any' },
-      messages: [{ role: 'user', content: promptText }],
+      messages: [{ role: 'user', content: userContent }],
     });
 
     const textChunks = (async function* () {
@@ -94,6 +99,7 @@ export class AnthropicRuntime implements ConversationRuntime {
     })();
 
     const result = stream.finalMessage().then(msg => {
+      logUsage(msg.usage);
       const toolUse = msg.content.find((b): b is Anthropic.ToolUseBlock => b.type === 'tool_use');
       if (!toolUse) throw new Error('No tool use in response');
       const input = toolUse.input as { text: string; should_end_call: boolean; end_reason?: string };
