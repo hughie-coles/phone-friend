@@ -33,6 +33,7 @@ const RESPONSE_TOOL: ChatCompletionTool = {
 export interface OpenRouterRuntimeOptions {
   apiKey?: string;
   model?: string;
+  baseURL?: string;
   client?: OpenAI;
 }
 
@@ -43,7 +44,7 @@ export class OpenRouterRuntime implements ConversationRuntime {
   constructor(options: OpenRouterRuntimeOptions = {}) {
     this.client = options.client ?? new OpenAI({
       apiKey: options.apiKey ?? process.env.OPENROUTER_API_KEY,
-      baseURL: 'https://openrouter.ai/api/v1',
+      baseURL: options.baseURL ?? 'https://openrouter.ai/api/v1',
       defaultHeaders: {
         'HTTP-Referer': process.env.OPENROUTER_SITE_URL ?? '',
         'X-Title': 'phone-friend',
